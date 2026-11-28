@@ -3,8 +3,8 @@
 # Batocera 44 (kernel 7.2.8) and publishes the result twice: as the workflow artifact
 # "aic8800-legacy-batocera-44-modules" and on the repository's "built" branch (modules/, build.log,
 # STATUS.txt), which is readable through the GitHub API without the Actions API.
-# With from-batocera/aic8800-kallsyms.txt committed (saved by scripts/01-diagnose.sh) the build takes the
-# exact symbol CRCs from it (about 10 minutes); otherwise it rebuilds vmlinux (30 to 90 minutes).
+# With from-batocera/aic8800-symvers.txt committed (written by scripts/01-diagnose.sh on the box) the build
+# takes the exact symbol CRCs from it (about 10 minutes); otherwise it rebuilds vmlinux (about 25 minutes).
 name: build-aic8800-legacy-batocera-44
 on:
   push:
@@ -24,7 +24,7 @@ jobs:
         run: sudo mkdir -p /mnt/work && sudo chown "$(id -u):$(id -g)" /mnt/work && df -h /mnt
       - name: build modules
         run: |
-          if [ -s from-batocera/aic8800-kallsyms.txt ]; then export KALLSYMS="$PWD/from-batocera/aic8800-kallsyms.txt"; fi
+          if [ -s from-batocera/aic8800-symvers.txt ]; then export SYMVERS_FILE="$PWD/from-batocera/aic8800-symvers.txt"; fi
           bash build/build-modules.sh 2>&1 | tee build.log
           test "${PIPESTATUS[0]}" -eq 0
         env:

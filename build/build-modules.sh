@@ -5,18 +5,20 @@
 #
 # Symbol versions: Batocera's kernel has CONFIG_MODVERSIONS=y, so the modules must carry the CRCs of
 # every kernel symbol they import or their compatibility cannot be verified before loading.
-#   SYMVERS_MODE=kallsyms KALLSYMS=<file>   exact CRCs read from the Batocera box: <file> is the copy of
-#                                           /proc/kallsyms that scripts/01-diagnose.sh saves as
-#                                           aic8800-kallsyms.txt.  Fast and exact.  Default when KALLSYMS is set.
-#   SYMVERS_MODE=vmlinux                    build vmlinux from the same source and config to regenerate
-#                                           Module.symvers (30 to 90 minutes).  Default without KALLSYMS.
+#   SYMVERS_MODE=file SYMVERS_FILE=<file>   exact CRCs read from the Batocera box: <file> is the Module.symvers
+#                                           that scripts/01-diagnose.sh writes (from-batocera/aic8800-symvers.txt,
+#                                           built from the live export table and the stock modules).  Fast and
+#                                           exact.  Default when SYMVERS_FILE is set.
+#   SYMVERS_MODE=vmlinux                    build vmlinux from the same source and config to regenerate the
+#                                           exported symbol versions (vmlinux.symvers, about 25 minutes on a
+#                                           4-core runner).  Default without SYMVERS_FILE.
 #   SYMVERS_MODE=none                       compile test only; kernel-symbol CRCs are left out, so the
 #                                           result is NOT for installation.
 #
 # Run on any x86_64 Linux (Debian/Ubuntu package names below; see Dockerfile and github-workflow.yml).
 # Output: ../modules/<kernel release>/*.ko plus SHA256SUMS and BUILD-INFO.txt.
 # Overrides (env): KVER BATO_REF LEGACY_SHA LEGACY_SRC (local source tree instead of the download)
-#                  WORK OUT JOBS SYMVERS_MODE KALLSYMS
+#                  WORK OUT JOBS SYMVERS_MODE SYMVERS_FILE
 set -euo pipefail
 KVER=${KVER:-7.2.8}
 BATO_REF=${BATO_REF:-batocera-44}
@@ -28,9 +30,9 @@ PKG="$(cd "$HERE/.." && pwd)"
 WORK=${WORK:-"$HERE/work"}
 OUT=${OUT:-"$PKG/modules"}
 JOBS=${JOBS:-$(nproc)}
-KALLSYMS=${KALLSYMS:-}
+SYMVERS_FILE=${SYMVERS_FILE:-}
 if [ -z "${SYMVERS_MODE:-}" ]; then
-	if [ -n "$KALLSYMS" ]; then SYMVERS_MODE=kallsyms; else SYMVERS_MODE=vmlinux; fi
+	if [ -n "$SYMVERS_FILE" ]; then SYMVERS_MODE=file; else SYMVERS_MODE=vmlinux; fi
 fi
 RAW="https://raw.githubusercontent.com/batocera-linux/batocera.linux/$BATO_REF"
 API="https://api.github.com/repos/batocera-linux/batocera.linux/contents"
@@ -45,8 +47,8 @@ if [ "$MISSING" = 1 ]; then
 	echo "Debian/Ubuntu: sudo apt-get install -y build-essential bc flex bison libssl-dev libelf-dev xz-utils curl patch python3 kmod cpio"
 	exit 1
 fi
-case "$SYMVERS_MODE" in kallsyms|vmlinux|none) ;; *) echo "SYMVERS_MODE must be kallsyms, vmlinux or none"; exit 1 ;; esac
-if [ "$SYMVERS_MODE" = kallsyms ] && [ ! -s "$KALLSYMS" ]; then echo "KALLSYMS file not found: $KALLSYMS"; exit 1; fi
+case "$SYMVERS_MODE" in file|vmlinux|none) ;; *) echo "SYMVERS_MODE must be file, vmlinux or none"; exit 1 ;; esac
+if [ "$SYMVERS_MODE" = file ] && [ ! -s "$SYMVERS_FILE" ]; then echo "SYMVERS_FILE not found: $SYMVERS_FILE"; exit 1; fi
 
 mkdir -p "$WORK" "$OUT"
 cd "$WORK"
@@ -95,24 +97,13 @@ echo "   kernel release: $UTS"
 echo "== 3b. symbol versions ($SYMVERS_MODE)"
 MODPOST_WARN=""
 case "$SYMVERS_MODE" in
-	kallsyms)
-		python3 - "$KALLSYMS" > Module.symvers <<'PY'
-import re, sys
-pat = re.compile(r'^([0-9a-fA-F]+)\s+[Aa]\s+__crc_(\S+)(?:\s+\[(\S+)\])?')
-n = 0
-for line in open(sys.argv[1], errors="replace"):
-    m = pat.match(line)
-    if not m:
-        continue
-    crc = int(m.group(1), 16) & 0xffffffff
-    mod = m.group(3) or "vmlinux"
-    print(f"0x{crc:08x}\t{m.group(2)}\t{mod}\tEXPORT_SYMBOL\t")
-    n += 1
-sys.stderr.write(f"   {n} exported symbol versions taken from kallsyms\n")
-if n < 1000:
-    sys.exit("too few __crc_ entries: is this a root copy of /proc/kallsyms from a MODVERSIONS kernel?")
-PY
-		grep -q $'\tmodule_layout\t' Module.symvers || { echo "module_layout CRC missing from kallsyms copy"; exit 1; }
+	file)
+		# Module.symvers format: 0x<crc>\t<symbol>\t<module>\t<EXPORT_SYMBOL...>\t<namespace>
+		grep -E '^0x[0-9a-fA-F]{8}[[:space:]]' "$SYMVERS_FILE" | sed 's/\r$//' > Module.symvers
+		n=$(wc -l < Module.symvers)
+		echo "   $n exported symbol versions taken from $SYMVERS_FILE"
+		[ "$n" -ge 1000 ] || { echo "too few entries: is this the aic8800-symvers.txt written by 01-diagnose.sh?"; exit 1; }
+		grep -q $'\tmodule_layout\t' Module.symvers || { echo "module_layout CRC missing from $SYMVERS_FILE"; exit 1; }
 		;;
 	vmlinux)
 		echo "   building vmlinux to regenerate the exported symbol versions (long)"
@@ -164,7 +155,7 @@ cp -f "$SRC/drivers/aic8800/aic_load_fw/aic_load_fw.ko" "$SRC/drivers/aic8800/ai
 	echo "kernel source: linux-$KVER.tar.xz (kernel.org), Batocera patches/config from $BATO_REF"
 	echo "config sha256: $(sha256sum "$KDIR/.config" | cut -c1-64)"
 	echo "driver: $LEGACY_REPO @ $LEGACY_SHA (legacy-mcu1)${LEGACY_SRC:+ from local tree $LEGACY_SRC}"
-	echo "symbol versions: $SYMVERS_MODE${KALLSYMS:+ ($KALLSYMS)}"
+	echo "symbol versions: $SYMVERS_MODE${SYMVERS_FILE:+ ($SYMVERS_FILE)}"
 	echo "compiler: $(gcc --version | head -1)"
 	echo "built: $(date -u +%FT%TZ)"
 } > "$DEST/BUILD-INFO.txt"
