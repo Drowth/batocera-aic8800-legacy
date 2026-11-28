@@ -1,0 +1,56 @@
+# GitHub Actions recipe. Put this package (at least build/build-modules.sh and this file as
+# .github/workflows/build.yml) in a repository; every push to main builds the legacy-mcu1 modules for
+# Batocera 44 (kernel 7.2.8) and publishes the result twice: as the workflow artifact
+# "aic8800-legacy-batocera-44-modules" and on the repository's "built" branch (modules/, build.log,
+# STATUS.txt), which is readable through the GitHub API without the Actions API.
+# With from-batocera/aic8800-kallsyms.txt committed (saved by scripts/01-diagnose.sh) the build takes the
+# exact symbol CRCs from it (about 10 minutes); otherwise it rebuilds vmlinux (30 to 90 minutes).
+name: build-aic8800-legacy-batocera-44
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+      - name: toolchain
+        run: sudo apt-get update && sudo apt-get install -y build-essential bc flex bison libssl-dev libelf-dev xz-utils curl patch python3 kmod cpio
+      - name: work directory on the large disk
+        run: sudo mkdir -p /mnt/work && sudo chown "$(id -u):$(id -g)" /mnt/work && df -h /mnt
+      - name: build modules
+        run: |
+          if [ -s from-batocera/aic8800-kallsyms.txt ]; then export KALLSYMS="$PWD/from-batocera/aic8800-kallsyms.txt"; fi
+          bash build/build-modules.sh 2>&1 | tee build.log
+          test "${PIPESTATUS[0]}" -eq 0
+        env:
+          WORK: /mnt/work
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: aic8800-legacy-batocera-44-modules
+          path: |
+            modules/
+            build.log
+          if-no-files-found: warn
+      - name: publish results on the 'built' branch
+        if: always()
+        run: |
+          set -e
+          mkdir -p /tmp/out
+          cp -r modules /tmp/out/ 2>/dev/null || true
+          cp build.log /tmp/out/ 2>/dev/null || true
+          printf 'status: %s\nrun: %s\ncommit: %s\ndate: %s\n' "${{ job.status }}" "${{ github.run_id }}" "${{ github.sha }}" "$(date -u +%FT%TZ)" > /tmp/out/STATUS.txt
+          git config user.name github-actions
+          git config user.email actions@github.com
+          git checkout --orphan built
+          git rm -rf --cached . >/dev/null
+          git clean -fdxq
+          cp -r /tmp/out/. .
+          git add -A
+          git commit -qm "build ${{ github.run_id }}: ${{ job.status }}"
+          git push -f origin built
