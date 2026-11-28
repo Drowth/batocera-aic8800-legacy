@@ -115,9 +115,14 @@ PY
 		grep -q $'\tmodule_layout\t' Module.symvers || { echo "module_layout CRC missing from kallsyms copy"; exit 1; }
 		;;
 	vmlinux)
-		echo "   building vmlinux to regenerate Module.symvers (long)"
+		echo "   building vmlinux to regenerate the exported symbol versions (long)"
 		make -j"$JOBS" vmlinux
-		[ -s Module.symvers ] || { echo "Module.symvers not produced"; exit 1; }
+		# since Linux 5.x "make vmlinux" writes vmlinux.symvers (the CRCs of everything the kernel image
+		# exports); Module.symvers is only assembled by the modules target.  External module builds read
+		# $(objtree)/Module.symvers, so provide it from vmlinux.symvers.
+		if [ ! -s Module.symvers ] && [ -s vmlinux.symvers ]; then cp vmlinux.symvers Module.symvers; fi
+		[ -s Module.symvers ] || { echo "neither Module.symvers nor vmlinux.symvers was produced"; exit 1; }
+		grep -q $'\tmodule_layout\t' Module.symvers || { echo "module_layout CRC missing from the symbol versions"; exit 1; }
 		echo "   $(wc -l < Module.symvers) symbol versions"
 		;;
 	none)
