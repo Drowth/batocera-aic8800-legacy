@@ -1,10 +1,9 @@
-# GitHub Actions recipe. Put this package (at least build/build-modules.sh and this file as
-# .github/workflows/build.yml) in a repository; every push to main builds the legacy-mcu1 modules for
-# Batocera 44 (kernel 7.2.8) and publishes the result twice: as the workflow artifact
+# Every push to main builds the legacy-mcu1 modules for Batocera 44 (kernel 7.2.8) with gcc 14 (the compiler
+# generation Batocera used) and publishes the result twice: as the workflow artifact
 # "aic8800-legacy-batocera-44-modules" and on the repository's "built" branch (modules/, build.log,
 # STATUS.txt), which is readable through the GitHub API without the Actions API.
-# With from-batocera/aic8800-symvers.txt committed (written by scripts/01-diagnose.sh on the box) the build
-# takes the exact symbol CRCs from it (about 10 minutes); otherwise it rebuilds vmlinux (about 25 minutes).
+# from-batocera/aic8800-symvers.txt is the real kernel's export table (extracted from the Batocera kernel
+# image); the rebuilt vmlinux.symvers must be identical to it or the build fails before any module is made.
 name: build-aic8800-legacy-batocera-44
 on:
   push:
@@ -19,16 +18,21 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: toolchain
-        run: sudo apt-get update && sudo apt-get install -y build-essential bc flex bison libssl-dev libelf-dev xz-utils curl patch python3 kmod cpio
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential bc flex bison libssl-dev libelf-dev xz-utils curl patch python3 kmod cpio
+          sudo apt-get install -y gcc-14 || sudo apt-get install -y gcc-13 || echo "no gcc-14/gcc-13 package; the build script will warn"
+          for c in gcc-14 gcc-13 gcc; do command -v "$c" >/dev/null && echo "$c: $($c --version | head -1)"; done
       - name: work directory on the large disk
         run: sudo mkdir -p /mnt/work && sudo chown "$(id -u):$(id -g)" /mnt/work && df -h /mnt
       - name: build modules
         run: |
-          if [ -s from-batocera/aic8800-symvers.txt ]; then export SYMVERS_FILE="$PWD/from-batocera/aic8800-symvers.txt"; fi
+          if [ -s from-batocera/aic8800-symvers.txt ]; then export REF_SYMVERS="$PWD/from-batocera/aic8800-symvers.txt"; fi
           bash build/build-modules.sh 2>&1 | tee build.log
           test "${PIPESTATUS[0]}" -eq 0
         env:
           WORK: /mnt/work
+          SYMVERS_MODE: vmlinux
       - uses: actions/upload-artifact@v4
         if: always()
         with:
