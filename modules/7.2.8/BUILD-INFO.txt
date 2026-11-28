@@ -1,0 +1,9 @@
+kernel release: 7.2.8
+kernel source: linux-7.2.8.tar.xz (kernel.org), Batocera patches/config from batocera-44
+config sha256: ba093b5e815a45c12b1a6f2f4c9e30f34d4400884fa9a4b58ba0296def2e1686
+driver: shenmintao/aic8800d80 @ 3e9b91be1da35cb4d11556288b44c1b4d04f0670 (legacy-mcu1)
+symbol versions: vmlinux
+export table vs real kernel: PASS: rebuilt export table identical to the kernel's (14510 symbols)
+module CRCs vs real kernel: aic_load_fw.ko: 77/77 CRCs match the kernel, 0 differ, 0 provided by aic_load_fw aic8800_fdrv.ko: 256/268 CRCs match the kernel, 0 differ, 12 provided by aic_load_fw aic_zlp_quirk.ko: 10/10 CRCs match the kernel, 0 differ, 0 provided by aic_load_fw 
+compiler: gcc-14 gcc-14 (Ubuntu 14.3.0-14ubuntu1) 14.3.0
+built: 2026-11-28T15:58:03Z
